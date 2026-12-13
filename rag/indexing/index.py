@@ -40,6 +40,7 @@ def save_index(index: Index, directory: Path) -> None:
 
 
 def load_index(directory: Path) -> Index:
+    # documents.json vectors.npy
     meta = json.loads((directory / DOCUMENTS_FILE).read_text(encoding="utf-8"))
     return Index(
         documents=[Document(**d) for d in meta["documents"]],
