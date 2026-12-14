@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -26,6 +27,11 @@ class Settings(BaseSettings):
     # 索引目录 也就是embedding 模型算出来的所有文章的向量结果都要存到 storage 里
     # 直接存到本地 用一个文件 向量数据库
     index_dir: Path = Path("storage")
+
+    # 向量存到哪：local 是上面的 storage/，pgvector 是 DATABASE_URL 指向的数据库
+    vector_store: Literal["local", "pgvector"] = "pgvector"
+    # postgresql+asyncpg://rag_app:<password>@127.0.0.1:5432/rag_demo
+    database_url: str | None = None
 
 
 @lru_cache
