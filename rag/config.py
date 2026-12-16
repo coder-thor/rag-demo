@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     embedding_model: str = "BAAI/bge-m3"
     rerank_model: str = "BAAI/bge-reranker-v2-m3"
     chat_model: str = "deepseek-flash"
+    # pdf 每页和文字截图用 parse_model；架构图的描述用 vision_model。都走硅基流动。
+    parse_model: str = "PaddlePaddle/PaddleOCR-VL-1.5"
+    vision_model: str = "Qwen/Qwen3-VL-8B-Instruct"
 
     # 是我们所有的知识库的文件
     knowledge_dir: Path = Path("knowledge")

@@ -43,12 +43,12 @@ class VectorStore(Protocol):
         """整体替换：旧索引清掉，换成这一份。调用前要先 setup。"""
         ...
 
-    # 获取对应的索引内容
+    # 获取对应存储介质里保存的向量数据的基本信息 model  目前有多少偏数据
     async def info(self) -> IndexInfo | None:
         """还没建过索引时返回 None。"""
         ...
 
-    # 找topk
+    # 找topk vector ===     q = (await embedder.embed([query]))[0] # 把问题转成向量对吧
     async def search(self, vector: np.ndarray, k: int) -> list[Hit]:
         """按余弦相似度从高到低，返回最像的 k 篇。"""
         ...

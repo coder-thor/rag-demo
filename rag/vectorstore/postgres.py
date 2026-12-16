@@ -57,12 +57,13 @@ class PgVectorStore:
     def name(self) -> str:
         url = self._engine.url
         return f"pgvector {url.host}:{url.port}/{url.database}"
-
+    # 建立和数据库的连接 初始化表结构和对应的迁移脚本
     async def setup(self) -> None:
         # 和数据库建立连接 并保证表结构以及索引信息都成功建立
         async with self._engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)  # 建表和 HNSW 索引，已存在就跳过
 
+    # 往存储介质里写东西 insert add 
     async def save(self, index: RagIndex) -> None:
         dim = index.vectors.shape[1]
         if dim != EMBEDDING_DIM:
@@ -76,6 +77,7 @@ class PgVectorStore:
                 for d, v in zip(index.documents, index.vectors, strict=True)
             )
 
+    # 从存储介质里读取所有的索引信息
     async def info(self) -> IndexInfo | None:
         async with self._engine.connect() as conn:
             exists = await conn.run_sync(lambda c: inspect(c).has_table(DocumentRow.__tablename__))
@@ -83,6 +85,7 @@ class PgVectorStore:
             return None
         async with self._sessions() as db:
             rows = (
+                # 个数 
                 await db.execute(select(DocumentRow.model, func.count()).group_by(DocumentRow.model))
             ).all()
         if not rows:
@@ -90,6 +93,7 @@ class PgVectorStore:
         # 正常只有一个模型；混进了别的模型，拼在一起让 main.py 的模型检查报错
         return IndexInfo(model="、".join(r.model for r in rows), count=sum(r.count for r in rows))
 
+    # 是不是通过余弦相似度去找对应的 topk文章
     async def search(self, vector: np.ndarray, k: int) -> list[Hit]:
         # topk
         distance = DocumentRow.embedding.cosine_distance(vector).label("distance")  # embedding <=> :vector

@@ -30,7 +30,7 @@ FINAL_K = 3
 async def run_index() -> None:
     settings = get_settings() # 加载配置
     # 加载向量数据库的所有文档对吧
-    documents = load_documents(settings.knowledge_dir)
+    documents = await load_documents(settings)
     print(f"读到 {len(documents)} 篇文档，正在请求 {settings.embedding_model} 转成向量。", flush=True)
     log_line(f"索引 --- 开始请求 {settings.embedding_model}，共 {len(documents)} 篇")
     embedder = Embedder(settings)
@@ -90,6 +90,7 @@ async def run_chat() -> None:
 
                 try:
                     log_line(f"问题 --- {question}")
+                    # 调用store.search
                     candidates = await search(store, embedder, question, RECALL_K) # 拿到了topk 的前 n 篇文章
                     # 拿到 biencoder 的文章以后要干嘛  再 rerank
                     _print_hits(f"向量检索 top {RECALL_K}（余弦相似度）", candidates)
@@ -114,6 +115,83 @@ def _print_hits(title: str, hits: list[Hit]) -> None:
         print(f"  {rank}. {hit.score:.4f}  {hit.document.name}")
 
 
+def demo_docx() -> None:
+    """不调模型。看 handbook.docx 的 XML、段落和表格。"""
+    from docx import Document
+    from docx.text.paragraph import Paragraph
+    from openai import AsyncOpenAI
+
+    from rag.indexing.parsers.docx import DocxParser
+
+    document = Document("knowledge/handbook.docx")
+    # body 是节点对象，打印它只有一个地址。字在 .xml 里。
+    print("===== document.element.body.xml =====")
+    print(document.element.body.xml)
+    log_line(f"docx demo --- body.xml {len(document.element.body.xml)} 字符，已打印到终端")
+
+    # settings = get_settings()
+    # client = AsyncOpenAI(api_key=settings.siliconflow_api_key, base_url=settings.siliconflow_base_url, timeout=30)
+    # parser = DocxParser(settings, client)
+    # for item in parser._iter_body(document):
+    #     if isinstance(item, Paragraph):
+    #         heading = parser._heading(item)
+    #         images = parser._paragraph_images(item)
+    #         shown = heading or item.text.strip()
+    #         print(f"\n段落 样式={parser._style_name(item)}")
+    #         print(f"  -> {shown}")
+    #         print(f"  图片 {len(images)} 张，字节 {[len(blob) for blob in images]}")
+    #         log_line(f"docx demo --- 段落 {shown[:40]} 图片={len(images)}")
+    #         # 下面这行才把图片交给 Qwen3-VL。demo 不跑。
+    #         # description = await describe(client, settings.vision_model, DIAGRAM_PROMPT, images[0])
+    #     else:
+    #         block = parser._table_block(item)
+    #         print("\n表格")
+    #         print(block.text if block is not None else "(空表)")
+
+
+def demo_pdf() -> None:
+    """不调模型。看 manual.pdf 有几页、每页抽出几张图。"""
+    import pypdfium2 as pdfium
+    from openai import AsyncOpenAI
+
+    from rag.indexing.parsers.pdf import PdfParser
+
+    settings = get_settings()
+    client = AsyncOpenAI(api_key=settings.siliconflow_api_key, base_url=settings.siliconflow_base_url, timeout=30)
+    parser = PdfParser(settings, client)
+    pdf = pdfium.PdfDocument("knowledge/manual.pdf")
+    print(f"页数 {len(pdf)}")
+    log_line(f"pdf demo --- 页数 {len(pdf)}")
+    try:
+        for index, page in enumerate(pdf, start=1):
+            try:
+                images = parser._page_images(page)
+                print(f"第 {index} 页，嵌图 {len(images)} 张，字节 {[len(image) for image in images]}")
+                log_line(f"pdf demo --- 第 {index} 页 嵌图 {len(images)} 张")
+            finally:
+                page.close()
+    finally:
+        pdf.close()
+    print("整页交给 PaddleOCR-VL、嵌图交给 Qwen3-VL，都在 PdfParser._parse_page 里，demo 不调")
+
+
+def demo_image() -> None:
+    """不调模型。看 screenshot.png 会不会因为太小被丢掉。"""
+    from pathlib import Path
+
+    from rag.indexing.parsers.vision import png_or_skip
+
+    path = Path("knowledge/screenshot.png")
+    png = png_or_skip(path.read_bytes())
+    if png is None:
+        print(f"{path.name} 宽或高小于 80 像素，不会送去识别")
+        log_line(f"image demo --- {path.name} 跳过")
+        return
+    print(f"{path.name} 可识别，png {len(png)} 字节")
+    print("下一行才调 PaddleOCR-VL。字数少于 30 再调 Qwen3-VL。demo 不调。")
+    log_line(f"image demo --- {path.name} png {len(png)} 字节")
+
+
 def main() -> None:
     sys.stdout.reconfigure(line_buffering=True)
 
@@ -124,6 +202,11 @@ def main() -> None:
     args = parser.parse_args()
     # 如果命令行参数带了--index 就执行 run_index 否则 run_chat
     # 在 rag 中， agent 工程师主要负责的是啥？ 2 个阶段 一个索引 一个检索
+
+    # 教学 demo，不调模型。要看某一段时：注释掉下面的 asyncio.run，再取消对应那一行的注释。
+    # demo_docx()
+    # demo_pdf()
+    # demo_image()
     asyncio.run(run_index() if args.index else run_chat())
 
 
