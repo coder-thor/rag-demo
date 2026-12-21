@@ -1,0 +1,16 @@
+[
+  {"question": "api-breaker 是啥", "doc": "09-api-breaker熔断"},
+  {"question": "api-breaker 默认失败几次会判定上游不健康", "doc": "09-api-breaker熔断"},
+  {"question": "上游连续返回 500 以后，熔断时间是怎么递增的", "doc": "09-api-breaker熔断"},
+  {"question": "上游恢复健康要连续返回几次 200", "doc": "09-api-breaker熔断"},
+  {"question": "熔断期间网关默认返回什么", "doc": "09-api-breaker熔断"},
+  {"question": "key-auth 的密钥可以放在请求的哪些位置", "doc": "08-key-auth调用方认证"},
+  {"question": "Admin API 的访问 token 在哪个配置文件里", "doc": "07-AdminAPI的X-API-KEY"},
+  {"question": "怎么检测数据平面是否存活", "doc": "06-数据面探活"},
+  {"question": "用 HTTPS 连 etcd 为什么会延迟高", "doc": "05-etcd延迟高"},
+  {"question": "error.log 里 failed to fetch data from etcd 怎么排查", "doc": "04-etcd取数报错"},
+  {"question": "怎么用正则匹配路由的 uri", "doc": "03-正则匹配路由uri"},
+  {"question": "转发到上游之前怎么去掉路径前缀", "doc": "02-转发前删除路径前缀"},
+  {"question": "怎么按查询参数 id 做灰度发布", "doc": "01-灰度发布"},
+  {"question": "限流配置了但请求一直返回 200，不返回 429", "doc": "10-限流不生效始终200"}
+]

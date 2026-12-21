@@ -1,4 +1,4 @@
-"""检索阶段第二步：重排。把问题和每篇候选文档拼在一起交给 cross-encoder 重新打分。"""
+"""检索阶段第二步：重排。把问题和每个候选块拼在一起交给 cross-encoder 重新打分。"""
 
 import httpx
 
@@ -20,13 +20,14 @@ class Reranker:
             json={
                 "model": self._model,
                 "query": query,
-                "documents": [h.document.text for h in hits],
+                # 重排看的是原文。拼进去的文件名和标题只用于检索，不参与重排
+                "documents": [h.chunk.text for h in hits],
                 "top_n": top_n,
             },
             timeout=30,
         )
         response.raise_for_status()
         return [
-            Hit(hits[r["index"]].document, r["relevance_score"])
+            Hit(hits[r["index"]].chunk, r["relevance_score"])
             for r in response.json()["results"]
         ]

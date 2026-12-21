@@ -7,6 +7,8 @@ from rag.config import Settings
 from rag.logger import log_line
 
 PREVIEW = 4
+# 硅基流动的 embeddings 接口规定：一次请求最多传 32 段文字。切块以后有 86 块，要分成几批请求
+BATCH = 32
 
 
 class Embedder:
@@ -26,14 +28,18 @@ class Embedder:
 
     async def embed(self, texts: list[str]) -> np.ndarray:
         """返回形状为 (len(texts), 维度) 的矩阵，第 i 行对应第 i 段文字。"""
-        response = await self._client.embeddings.create(
-            model=self._model, input=texts, encoding_format="float"
-        ) # 就是在把我们的真正的文档内容和硅基流动进行交互 拿到对应的结果 向量
-        # lambda： 匿名函数 sort(data, (item) => item.index)
-        rows = sorted(response.data, key=lambda item: item.index) # 向量 矩阵化 
-        matrix = np.array([row.embedding for row in rows], dtype=np.float32)
-        _log_embedding(self._model, response.data, rows, matrix)
-        return matrix
+        matrices = []
+        for i in range(0, len(texts), BATCH):
+            batch = texts[i : i + BATCH]
+            response = await self._client.embeddings.create(
+                model=self._model, input=batch, encoding_format="float"
+            )  # 就是在把我们的真正的文档内容和硅基流动进行交互 拿到对应的结果 向量
+            # lambda： 匿名函数 sort(data, (item) => item.index)
+            rows = sorted(response.data, key=lambda item: item.index)  # 向量 矩阵化
+            matrix = np.array([row.embedding for row in rows], dtype=np.float32)
+            _log_embedding(self._model, response.data, rows, matrix)
+            matrices.append(matrix)
+        return np.vstack(matrices)
 
 
 def _head(values: list[float]) -> str:

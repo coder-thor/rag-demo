@@ -2,6 +2,13 @@
 
 用 10 篇网关文档，外加一份 PDF、一份 Word、一张截图做知识库，走一遍 RAG 的三个阶段：索引 → 检索 → 生成。
 
+## 切块新增的第三方库
+
+| 库 | 作用 |
+|---|---|
+| `langchain-text-splitters` | LangChain 的切分器：`CharacterTextSplitter`（固定长度切）、`RecursiveCharacterTextSplitter`（递归切）、`MarkdownHeaderTextSplitter`（按标题切） |
+| `langchain-core` | 随 `langchain-text-splitters` 一起装上。用到它的 `Document`（`page_content` + `metadata`），切分器之间传的都是它 |
+
 ## 两个用法
 
 入口只有 `main.py` 一个。带 `--index` 就建索引，不带就进入问答。

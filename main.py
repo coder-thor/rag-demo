@@ -1,7 +1,9 @@
 """入口。
 
-uv run main.py --index    建索引，存到 .env 里 VECTOR_STORE 指定的地方（默认 storage/）
-uv run main.py            加载索引，在终端里提问
+uv run main.py --show-chunks        只切块，打印每块的边界、重叠和检索文本，不调模型
+uv run main.py --index              切块、转向量，存到 .env 里 VECTOR_STORE 指定的地方
+uv run main.py                      加载索引，在终端里提问
+uv run main.py --eval               用 eval/questions.json 比较几种切块配置的命中率
 """
 
 import argparse
@@ -16,11 +18,14 @@ from prompt_toolkit.patch_stdout import patch_stdout
 from rag.config import get_settings
 from rag.embedder import Embedder
 from rag.generation.generator import Generator
+from rag.evaluation import evaluate
+from rag.indexing.chunking.base import shared_chars
 from rag.indexing.index import build_index
 from rag.indexing.loader import load_documents
 from rag.logger import log_line
+from rag.retrieval.parent_document import create_parent_document_retriever
 from rag.retrieval.reranker import Reranker
-from rag.retrieval.search import Hit, search
+from rag.retrieval.search import Hit
 from rag.vectorstore import create_vector_store
 
 RECALL_K = 5
@@ -31,26 +36,77 @@ async def run_index() -> None:
     settings = get_settings() # 加载配置
     # 加载向量数据库的所有文档对吧
     documents = await load_documents(settings)
-    print(f"读到 {len(documents)} 篇文档，正在请求 {settings.embedding_model} 转成向量。", flush=True)
-    log_line(f"索引 --- 开始请求 {settings.embedding_model}，共 {len(documents)} 篇")
+    # 解析之后、转向量之前：切父块、切子块、补检索文本。chunk_set.chunks 里每个子块都带好了 embed_text
+    chunk_set = create_parent_document_retriever(settings).split_for_adding(documents)
+    print(
+        f"读到 {len(documents)} 篇文档，用「{settings.chunker}」切成 {len(chunk_set.chunks)} 块，"
+        f"正在请求 {settings.embedding_model} 转成向量。",
+        flush=True,
+    )
+    log_line(f"索引 --- 开始请求 {settings.embedding_model}，共 {len(chunk_set.chunks)} 块")
     embedder = Embedder(settings)
     try:
-        index = await build_index(documents, embedder) # 闭着眼睛想： for循环 documents， 然后每个区调用 embedder 的 embed 方法
+        index = await build_index(chunk_set.chunks, chunk_set.parents, embedder)
     finally:
         await embedder.close() # 子进程 astra 他比较喜欢写这种看起来高大上的代码
     # 工厂按 .env 的 VECTOR_STORE 挑 adapter：local 落盘到 storage/，pgvector 写进数据库
     store = create_vector_store(settings)
     try:
         await store.setup() # 初始化只在这里做一次：本地建 storage/ 目录，pgvector 建表和索引
+        # index: 有 parent 父块 也有 chunks 字块
         await store.save(index) # 把 index实例里存的向量数据和 documents 元数据存起来
     finally:
         await store.close()
-    log_line(f"索引 --- {len(documents)} 篇已写入 {store.name} 模型 {index.model}")
+    log_line(f"索引 --- {len(index.chunks)} 块已写入 {store.name} 模型 {index.model}")
 
-    print(f"索引完成：{len(documents)} 篇文档，模型 {index.model}，存到 {store.name}")
-    print("每条向量的长度：")
-    for document, length in index.lengths():
-        print(f"  {length:.4f}  {document.name}")
+    print(f"索引完成：{len(index.chunks)} 块，模型 {index.model}，存到 {store.name}")
+
+
+async def run_show_chunks(doc_name: str | None) -> None:
+    """不调模型。看切块结果：每块从哪开始、和上一块重叠多少、拿去检索的文本长什么样。"""
+    settings = get_settings()
+    documents = await load_documents(settings)
+    chunk_set = create_parent_document_retriever(settings).split_for_adding(documents)
+    print(
+        f"切法 {settings.chunker}，chunk_size={settings.chunk_size}，chunk_overlap={settings.chunk_overlap}，"
+        f"parent_chunk_size={settings.parent_chunk_size or '整篇'}，enrich={settings.enrich}：{len(documents)} 篇切成 {len(chunk_set.chunks)} 块，父块 {len(chunk_set.parents)} 个\n"
+    )
+    by_doc: dict[str, int] = {}
+    for chunk in chunk_set.chunks:
+        by_doc[chunk.doc_name] = by_doc.get(chunk.doc_name, 0) + 1
+    for name, count in by_doc.items():
+        print(f"  {name}：{count} 块")
+
+    target = doc_name or "09-api-breaker熔断"
+    print(f"\n===== {target} 的每一块 =====")
+    previous = None
+    for chunk in chunk_set.chunks:
+        if chunk.doc_name != target:
+            continue
+        overlap = ""
+        if previous is not None and previous.parent_id == chunk.parent_id:
+            # 上一块的结尾有多少字符，原样出现在这一块的开头
+            overlap = f"，和上一块重叠 {shared_chars(previous.text, chunk.text)} 字符"
+        headers = f"，章节 {' > '.join(chunk.headers)}" if chunk.headers else ""
+        parent = f"，父块 {chunk.parent_id}"
+        print(f"\n[{chunk.id}] start_index={chunk.start}，{len(chunk.text)} 字符{overlap}{headers}{parent}")
+        if chunk.embed_text != chunk.text:
+            print(f"  检索文本第一行：{chunk.embed_text.splitlines()[0]}")
+        print("  " + chunk.text.replace("\n", "\n  "))
+        previous = chunk
+
+
+async def run_eval() -> None:
+    settings = get_settings()
+    documents = await load_documents(settings)
+    configs = [
+        {"chunker": "fixed", "enrich": "none"},
+        {"chunker": "recursive", "enrich": "none"},
+        {"chunker": "markdown", "enrich": "none"},
+        {"chunker": "markdown", "enrich": "metadata"},
+        {"chunker": "recursive", "enrich": "metadata"},
+    ]
+    await evaluate(documents, settings, configs, RECALL_K)
 
 
 async def run_chat() -> None:
@@ -71,8 +127,10 @@ async def run_chat() -> None:
     embedder = Embedder(settings)
     reranker = Reranker(settings) # 等会我们一定会调用reranker上的rerank方法去做重排序
     generator = Generator(settings) # 我们会把 rerank 结束以后的所有筛选完成的文章发给 llm 让他去做决策
+    # small2big：检索交给 ParentDocumentRetriever，命中小块、返回父块
+    retriever = create_parent_document_retriever(settings)
     session = PromptSession(history=InMemoryHistory()) # 和命令行交互相关的
-    print(f"已加载索引：{store.name}，{info.count} 篇文档。Ctrl+C 退出。")
+    print(f"已加载索引：{store.name}，{info.count} 个子块。Ctrl+C 退出。")
 
     try:
         with patch_stdout():
@@ -90,14 +148,15 @@ async def run_chat() -> None:
 
                 try:
                     log_line(f"问题 --- {question}")
-                    # 调用store.search
-                    candidates = await search(store, embedder, question, RECALL_K) # 拿到了topk 的前 n 篇文章
-                    # 拿到 biencoder 的文章以后要干嘛  再 rerank
-                    _print_hits(f"向量检索 top {RECALL_K}（余弦相似度）", candidates)
-                    log_line("向量检索 --- " + " | ".join(f"{h.document.name} {h.score:.4f}" for h in candidates))
+                    # 搜 top k 个子块，按顺序换成父块，同一个父块只留一次。重排的是父块
+                    # 多个父块吧
+                    candidates = await retriever.retrieve(store, embedder, question, RECALL_K)
+                    _print_hits("换成父块以后（分数是命中它的子块的余弦相似度）", candidates)
+                    log_line("向量检索 --- " + " | ".join(f"{h.chunk.id} {h.score:.4f}" for h in candidates))
+                    # 拿到 biencoder 的块以后要干嘛  再 rerank
                     final = reranker.rerank(question, candidates, FINAL_K)
                     _print_hits(f"重排后 top {FINAL_K}（相关性分数）", final)
-                    log_line("重排 --- " + " | ".join(f"{h.document.name} {h.score:.4f}" for h in final))
+                    log_line("重排 --- " + " | ".join(f"{h.chunk.id} {h.score:.4f}" for h in final))
                     answer = generator.answer(question, final)
                     log_line(f"回答 --- {answer}")
                     print(f"\n回答：\n{answer}\n")
@@ -112,7 +171,8 @@ async def run_chat() -> None:
 def _print_hits(title: str, hits: list[Hit]) -> None:
     print(f"\n{title}")
     for rank, hit in enumerate(hits, start=1):
-        print(f"  {rank}. {hit.score:.4f}  {hit.document.name}")
+        preview = hit.chunk.text.replace("\n", " ")[:40]
+        print(f"  {rank}. {hit.score:.4f}  {hit.chunk.id}  {preview}")
 
 
 def demo_docx() -> None:
@@ -199,6 +259,8 @@ def main() -> None:
     # uv run main.py --index
     parser = argparse.ArgumentParser(description="最小 RAG：建索引，或者在终端里提问")
     parser.add_argument("--index", action="store_true", help="建索引并保存，不进入问答")
+    parser.add_argument("--show-chunks", nargs="?", const="", metavar="文档名", help="只切块并打印，不调模型")
+    parser.add_argument("--eval", action="store_true", help="比较几种切块配置的命中率")
     args = parser.parse_args()
     # 如果命令行参数带了--index 就执行 run_index 否则 run_chat
     # 在 rag 中， agent 工程师主要负责的是啥？ 2 个阶段 一个索引 一个检索
@@ -207,7 +269,12 @@ def main() -> None:
     # demo_docx()
     # demo_pdf()
     # demo_image()
-    asyncio.run(run_index() if args.index else run_chat())
+    if args.show_chunks is not None:
+        asyncio.run(run_show_chunks(args.show_chunks or None))
+    elif args.eval:
+        asyncio.run(run_eval())
+    else:
+        asyncio.run(run_index() if args.index else run_chat())
 
 
 # 我们的rerank方式是取固定前三

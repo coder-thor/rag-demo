@@ -31,6 +31,21 @@ class Settings(BaseSettings):
     # 直接存到本地 用一个文件 向量数据库
     index_dir: Path = Path("storage")
 
+    # 切块：用哪种切法、每块最多多少字符、相邻两块重叠多少字符
+    chunker: Literal["fixed", "recursive", "markdown"] = "markdown"
+    # 默认 200 / 40：知识库里的文档都不长，块再大就切不出几块，看不出切块的效果。
+    # 重叠取块长的 20%：LangChain 切块指南里给的起点是 10% 到 20%
+    chunk_size: int = 200
+    chunk_overlap: int = 40
+    # 检索文本：none 用原文；metadata 把文件名和标题拼在原文前面再去检索
+    enrich: Literal["none", "metadata"] = "metadata"
+    # small2big：上面的切法切的是子块，子块进向量库，命中以后换成父块交给大模型。
+    # 父块多长。不配就是整篇文档，和 LangChain ParentDocumentRetriever 不传 parent_splitter 一样。
+    # 配了就按这个长度用递归切切父块：MongoDB 官方示例是父块 2000 / 重叠 20，子块 200 / 重叠 20。
+    # 注意：按标题切时，父块会从一节中间切开，后面那个父块切出来的子块就拿不到这一节的标题
+    parent_chunk_size: int | None = None
+    parent_chunk_overlap: int = 20
+
     # 向量存到哪：local 是上面的 storage/，pgvector 是 DATABASE_URL 指向的数据库
     vector_store: Literal["local", "pgvector"] = "pgvector"
     # postgresql+asyncpg://rag_app:<password>@127.0.0.1:5432/rag_demo
